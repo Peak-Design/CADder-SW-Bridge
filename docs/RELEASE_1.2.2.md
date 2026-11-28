@@ -1,30 +1,48 @@
 # CADder Bridge 1.2.2
 
-Fixes for appearances on subassemblies and for lids on gas stays. Use it
-with [CADder 1.2.4](https://github.com/Peak-Design/CADder/releases/latest)
-or later.
+Changes to how appearances are read from an assembly, and to joint limits
+that a linear actuator drives. Use it with
+[CADder 1.2.4](https://github.com/Peak-Design/CADder/releases/latest) or
+later.
 
 ## Install
 
 1. Close SolidWorks.
 2. Run `CADder-Bridge-1.2.2-setup.exe` below. It replaces the version you
    have.
-3. Use CADder 1.2.4 or later in Blender for the matching fixes of labels.
-   CADder Bridge 1.2.2 works with every CADder 1.2.
+3. Use CADder 1.2.4 or later in Blender for the matching fixes of
+   projected images and material names. CADder Bridge 1.2.2 works with
+   every CADder 1.2.
 
 The `.zip` holds the same add-in files for a manual install in SolidWorks.
 It is not a Blender add-on, so do not install it in Blender.
 
-## Bug fixes
+## Appearances
 
-- **Appearances on subassemblies arrive in Blender.** An appearance can be
-  applied to a whole subassembly, or inside a subassembly to one of its
-  components, and SolidWorks then shows it over the appearances of the
-  parts. These appearances did not arrive, so the parts came in with their
-  own appearance, often a plain white. CADder Bridge now reads them at
-  every level of the assembly, and a higher level wins, as in SolidWorks.
-  The same applies to an appearance on the whole top assembly.
-- **A lid on gas stays opens the right way.** When the stay is mounted
-  close to the line from the hinge, the lid passes a dead centre as it
-  opens. The rig stopped at that point, so the lid opened only the other
-  way. The rig now lets the lid pass it, as the mates in SolidWorks do.
+- **Appearances at every assembly level.** Before, CADder Bridge read the
+  appearance of a part and an appearance applied to a component in its
+  parent assembly. It now also reads:
+  - an appearance applied to a subassembly document as a whole,
+  - an appearance that a subassembly applies to a component inside it,
+  - an appearance applied to the whole top assembly.
+- **The SolidWorks order of precedence.** CADder Bridge looks at each level
+  from the part up to the top assembly. An appearance on a higher level
+  replaces the appearance from a lower level, as in SolidWorks.
+- **Lightweight subassemblies.** SolidWorks gives no appearances for a
+  lightweight subassembly. CADder Bridge now resolves each subassembly
+  before it reads its appearances.
+
+## Joint limits
+
+- **A hinge driven by a linear actuator can pass a dead centre.** When a
+  linear joint with a stroke limit drives a hinge (for example a gas strut
+  or a hydraulic cylinder), CADder Bridge calculates the hinge limits from
+  the triangle of the hinge axis and the two ends of the actuator. Before,
+  the hinge range stopped where this triangle is flat, and it stayed on the
+  same side as the rest pose. Now, when the stroke reaches the shortest or
+  the longest length that the triangle allows, the range continues through
+  that point to the other side. When the stroke reaches both, the hinge has
+  no limit.
+
+  Example: a lid on gas struts that are mounted near the hinge line. The
+  lid now opens in the same direction as in SolidWorks.
