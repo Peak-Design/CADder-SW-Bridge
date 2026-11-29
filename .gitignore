@@ -22,6 +22,9 @@ __pycache__/
 # exported from them. None of it is published. The tests replay recorded
 # fixtures under sw-addin/tests, which come from test models only.
 /test-assemblies/
+# STEP files for the import and quality checks of CADder (ci/step_corpus_smoke.py).
+# They are not part of the mates corpus above.
+/test-step/
 
 # CAD data and everything an export produces from it.
 *.SLDASM

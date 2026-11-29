@@ -43,6 +43,11 @@ at the root of the repository, in all its folders. The corpus is not in
 git, and the approved results stay next to this recipe in
 `tests\cadder-export\baseline`, which is not in git either.
 
+Put a model that is only for the STEP import and quality checks of CADder
+in `test-step` at the root of the repository, not in `test-assemblies`.
+The sweep does not read `test-step`. The STEP corpus smoke of CADder
+(`ci\step_corpus_smoke.py`) reads both folders.
+
 1. Change the readers or the classifier, and build the Bridge.
 2. Start a lab session and use `recipe_test` with `cadder-export`.
 3. The reply names the assemblies whose result changed, with the
