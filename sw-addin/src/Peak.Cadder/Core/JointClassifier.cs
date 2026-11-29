@@ -368,9 +368,47 @@ namespace Peak.Cadder.Core
             var joint = ClassifyEdgeAtMatePose(
                 edge, grouping, groupBoxes, groupAnchors, poseDeltas, components,
                 warnings, ref nextId, signOracle);
-            if (joint != null)
-                MoveToInstancePose(joint, edge, grouping, poseDeltas, components);
+            if (joint == null) return joint;
+            var delta = MoveToInstancePose(joint, edge, grouping, poseDeltas, components);
+            if (delta != null) SeatAtInstancePose(joint, edge, delta, groupBoxes, groupAnchors);
             return joint;
+        }
+
+        /// <summary>
+        /// Seats the origin of a joint that MoveToInstancePose moved, as
+        /// ClassifyEdgeAtMatePose seats any other: on the child part's own
+        /// origin for a slide or a planar, else on the child's box along the
+        /// axis. The boxes and the anchors are read at the instance pose, and
+        /// the mates of a flexible subassembly at its document pose. Seated
+        /// before the move, the origin went to the point of the document-pose
+        /// axis nearest the instance-pose box, and the move then took it
+        /// along the axis, off the part (an ROV with two manipulators,
+        /// 2026-11-29: a wrist pin 130 mm and the jaw pins over 300 mm along
+        /// their axes from the parts). The axis line was right, so the rig
+        /// moved correctly, but the bones sat in the wrong place.
+        ///
+        /// The seat starts again from the point the mates give, carried to
+        /// the instance pose, not from the point seated at the wrong pose.
+        /// A box is aligned with the world, so a part that sits turned has a
+        /// box much larger than itself, and a point already in the box stays
+        /// where it is. Started from a wrongly seated point, a pin could stay
+        /// in an empty corner of that box.
+        /// </summary>
+        private static void SeatAtInstancePose(
+            RigJoint joint, GroupEdge edge, double[,] delta,
+            Dictionary<string, double[][]> groupBoxes,
+            Dictionary<string, double[]> groupAnchors)
+        {
+            if (joint.Origin == null || !Seated(joint.Type)) return;
+            if (joint.MateOrigin != null)
+                joint.Origin = MathOps.TransformPoint(delta, joint.MateOrigin);
+            double[] anchor;
+            if ((joint.Type == JointType.Prismatic || joint.Type == JointType.Planar)
+                && groupAnchors.TryGetValue(edge.GroupB, out anchor))
+                joint.Origin = MathOps.Threshold(anchor, 1e-11);
+            else
+                joint.Origin = MathOps.Threshold(
+                    SlideTowardChild(joint.Origin, joint.Axis, groupBoxes, edge.GroupB), 1e-11);
         }
 
         /// <summary>
@@ -387,16 +425,25 @@ namespace Peak.Cadder.Core
         /// joint that a top-level mate takes part in is read at the instance
         /// pose, and does not move.
         /// </summary>
-        private static void MoveToInstancePose(
+        /// <summary>The types whose origin ClassifyEdgeAtMatePose seats on the
+        /// child: a ball keeps its centre, a path or a surface its follower.</summary>
+        private static bool Seated(string type)
+        {
+            return type == JointType.Revolute || type == JointType.Cylindrical
+                || type == JointType.Prismatic || type == JointType.Planar
+                || type == JointType.PinSlot || type == JointType.Screw;
+        }
+
+        private static double[,] MoveToInstancePose(
             RigJoint joint, GroupEdge edge, RigidGroupingResult grouping,
             Dictionary<string, double[,]> poseDeltas,
             Dictionary<string, GraphComponent> components)
         {
-            if (poseDeltas.Count == 0 || edge.Mates.Count == 0) return;
+            if (poseDeltas.Count == 0 || edge.Mates.Count == 0) return null;
             double[,] delta = null;
             foreach (var m in edge.Mates)
             {
-                if (DeltasFor(m, poseDeltas, components).Count == 0) return;
+                if (DeltasFor(m, poseDeltas, components).Count == 0) return null;
                 foreach (var e in m.Entities)
                 {
                     if (delta != null) break;
@@ -404,7 +451,7 @@ namespace Peak.Cadder.Core
                     delta = DeltaOf(e.ComponentId, poseDeltas);
                 }
             }
-            if (delta == null) return;
+            if (delta == null) return null;
 
             if (joint.Origin != null)
                 joint.Origin = MathOps.Threshold(MathOps.TransformPoint(delta, joint.Origin), 1e-11);
@@ -427,6 +474,7 @@ namespace Peak.Cadder.Core
             if (joint.SurfacePoints != null)
                 for (int i = 0; i < joint.SurfacePoints.Length; i++)
                     joint.SurfacePoints[i] = MathOps.TransformPoint(delta, joint.SurfacePoints[i]);
+            return delta;
         }
 
         private static RigJoint ClassifyEdgeAtMatePose(
@@ -652,6 +700,7 @@ namespace Peak.Cadder.Core
             }
             if (origin != null)
             {
+                joint.MateOrigin = (double[])origin.Clone();
                 double[] anchor;
                 if ((type == JointType.Prismatic || type == JointType.Planar)
                     && groupAnchors.TryGetValue(edge.GroupB, out anchor))
@@ -1704,7 +1753,7 @@ namespace Peak.Cadder.Core
         /// that names only one subassembly and its parts may be either, and
         /// keeps the deltas as before.
         /// </summary>
-        private static Dictionary<string, double[,]> DeltasFor(
+        internal static Dictionary<string, double[,]> DeltasFor(
             GraphMate mate, Dictionary<string, double[,]> poseDeltas,
             Dictionary<string, GraphComponent> components)
         {
@@ -1908,7 +1957,7 @@ namespace Peak.Cadder.Core
             return s > 0 ? 1 : -1;
         }
 
-        private static double[,] DeltaOf(
+        internal static double[,] DeltaOf(
             string componentId, Dictionary<string, double[,]> poseDeltas)
         {
             if (poseDeltas == null || componentId == null) return null;

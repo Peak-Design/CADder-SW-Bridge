@@ -38,6 +38,14 @@ namespace Peak.Cadder.Core
             string groundGroup = null;
             foreach (var g in grouping.Groups)
                 if (g.Grounded) { groundGroup = g.Id; break; }
+            var poseDeltas = new Dictionary<string, double[,]>();
+            var components = new Dictionary<string, GraphComponent>();
+            foreach (var c in graph.Components)
+            {
+                if (c.Id == null) continue;
+                components[c.Id] = c;
+                if (c.MatePoseDelta != null) poseDeltas[c.Id] = c.MatePoseDelta;
+            }
 
             foreach (var m in graph.Mates)
             {
@@ -72,9 +80,27 @@ namespace Peak.Cadder.Core
                     : "only symmetric mates between planar faces are modelled; "
                       + "this one mirrors " + MirroredKinds(m, plane) + " entities";
 
+                // A mate of a flexible subassembly is read through its
+                // document, so its plane sits where the document puts it. The
+                // joints are at the instance pose (JointClassifier
+                // MoveToInstancePose), and the plane goes there too. Left at
+                // the document pose, the mirror of one mount axis missed the
+                // other as soon as the subassembly sat turned in the assembly
+                // (an ROV with two manipulators, 2026-11-29: each gripper rigged
+                // as one input alone, and as two inside the ROV).
+                var planePoint = plane.Point ?? new double[3];
+                var planeNormal = MathOps.Normalized(plane.Direction);
+                var delta = JointClassifier.DeltasFor(m, poseDeltas, components).Count > 0
+                    ? JointClassifier.DeltaOf(plane.ComponentId, poseDeltas) : null;
+                if (delta != null)
+                {
+                    planePoint = MathOps.TransformPoint(delta, planePoint);
+                    planeNormal = MathOps.Normalized(MathOps.RotateVector(delta, planeNormal));
+                }
+
                 string reason = TryCouple(
                     joints, groundGroup, ga, gb,
-                    plane.Point ?? new double[3], MathOps.Normalized(plane.Direction),
+                    planePoint, planeNormal,
                     new SourceMate { SwFeature = m.FeatureName, Type = m.TypeName },
                     MirrorScope.Plane, "the symmetric mate's plane", freePairRefusal,
                     loops, GroupOf(plane, grouping) ?? groundGroup);

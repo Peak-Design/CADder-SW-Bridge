@@ -130,6 +130,12 @@ namespace Peak.Cadder.Core.Model
         public bool ResidualKnown;
         public RotFreedom ResidualRot;
         public double[] ResidualRotDir;      // AboutLine / AboutDirection only
+
+        /// <summary>Analysis-only, never serialised: the origin as the mates
+        /// give it, before it slides into the child's box. A joint that
+        /// JointClassifier moves to the instance pose is seated again from
+        /// this point.</summary>
+        public double[] MateOrigin;
     }
 
     /// <summary>
