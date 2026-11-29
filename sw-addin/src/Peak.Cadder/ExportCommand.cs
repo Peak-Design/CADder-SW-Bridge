@@ -507,6 +507,24 @@ namespace Peak.Cadder
             var signOracle = new LimitSignProbe(app, model, walked, grouping, AddIn.Log);
             var classification = JointClassifier.Classify(graph, grouping, signOracle);
             ApplySolverVerdicts(grouping, classification, verdicts, groundGroup);
+            // A link made of two plates on the same two pins is one body. The
+            // joints tell that, so the bodies are grouped and classified
+            // again with the plates welded. See TwinLinks.
+            var twinNotes = new List<string>();
+            var firstMoved = new List<Sw.ComponentMover.LeftMoved>();
+            var twins = TwinLinks.Find(grouping.Groups, classification.Joints, twinNotes);
+            if (twins.Count > 0)
+            {
+                foreach (string note in twinNotes) AddIn.Log("grouping: " + note);
+                solverRigid.AddRange(twins);
+                grouping = RigidGrouper.Group(graph, solverRigid, statusVetoed,
+                                              subStatusVetoed: subStatusVetoed);
+                LogGrounding(grouping);
+                firstMoved.AddRange(signOracle.LeftMoved);
+                signOracle = new LimitSignProbe(app, model, walked, grouping, AddIn.Log);
+                classification = JointClassifier.Classify(graph, grouping, signOracle);
+                ApplySolverVerdicts(grouping, classification, verdicts, groundGroup);
+            }
             // Carrier links synthesized for tangent contacts are groups like
             // any other from here on: they join the loop graph and the
             // manifest, they just own no components.
@@ -533,7 +551,8 @@ namespace Peak.Cadder
             {
                 progress.Stage("Reading the cams and the couplings", 64, 78);
                 var unread = new Dictionary<string, string>();
-                var leftMoved = new List<Sw.ComponentMover.LeftMoved>(signOracle.LeftMoved);
+                var leftMoved = new List<Sw.ComponentMover.LeftMoved>(firstMoved);
+                leftMoved.AddRange(signOracle.LeftMoved);
                 var modelled = runDofProbe
                     ? RelationProbe.Resolve(
                         app, model, walked, grouping, graph, loops.Joints, AddIn.Log,

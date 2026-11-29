@@ -555,6 +555,7 @@ namespace Peak.Cadder.Core
                     : chained || holdsNothing || !CutSharesAPoint(cut) ? "none" : "ik";
                 loop.SuggestedDriverJoint = driver.Id;
                 loop.DriverCandidates = candidates;
+                loop.HoldsNothing = holdsNothing;
                 // A weld drives nothing, so it has no claim on the loops met
                 // after it. Only a ring of welds names one, because it has
                 // nothing else to name. Live CutterRig (2026-09-22): a ring
@@ -1142,6 +1143,20 @@ namespace Peak.Cadder.Core
         /// driver, and the rig came back with three controls on one
         /// degree of freedom, then refused the next choice outright.
         /// </summary>
+        /// <summary>Whether a loop of another choice is one of these rings:
+        /// the same members and the same cut.</summary>
+        private static bool Bridges(RigLoop loop, HashSet<RigLoop> bridges)
+        {
+            foreach (var b in bridges)
+            {
+                if (b.ClosureJoint != loop.ClosureJoint) continue;
+                if (b.MemberJoints.Count != loop.MemberJoints.Count) continue;
+                var set = new HashSet<string>(b.MemberJoints);
+                if (loop.MemberJoints.TrueForAll(set.Contains)) return true;
+            }
+            return false;
+        }
+
         private static List<RigMechanism> ComputeMechanisms(
             IList<RigidGroup> groups, IList<RigJoint> joints, LoopAnalysisResult result)
         {
@@ -1155,6 +1170,8 @@ namespace Peak.Cadder.Core
             find = x => parent[x] == x ? x : (parent[x] = find(parent[x]));
             var owner = new Dictionary<string, int>();
             for (int i = 0; i < n; i++)
+            {
+                if (result.Loops[i].HoldsNothing) continue;
                 foreach (var jid in result.Loops[i].MemberJoints)
                 {
                     int o;
@@ -1165,6 +1182,31 @@ namespace Peak.Cadder.Core
                     }
                     else owner[jid] = i;
                 }
+            }
+            // A ring that holds nothing joins the mechanism it shares joints
+            // with. When it shares joints with two or more, it joins none of
+            // them: it ties nothing together, and as a link it made two
+            // mechanisms one (see CycleMechanisms). It is then a mechanism
+            // of its own, with no input to offer.
+            var bridges = new HashSet<RigLoop>();
+            for (int i = 0; i < n; i++)
+            {
+                if (!result.Loops[i].HoldsNothing) continue;
+                var touched = new HashSet<int>();
+                foreach (var jid in result.Loops[i].MemberJoints)
+                {
+                    int o;
+                    if (owner.TryGetValue(jid, out o)) touched.Add(find(o));
+                }
+                if (touched.Count >= 2)
+                {
+                    bridges.Add(result.Loops[i]);
+                    continue;
+                }
+                foreach (int r in touched) parent[Math.Max(r, find(i))] = Math.Min(r, find(i));
+                foreach (var jid in result.Loops[i].MemberJoints)
+                    if (!owner.ContainsKey(jid)) owner[jid] = i;
+            }
             var byRoot = new Dictionary<int, List<RigLoop>>();
             var rootOrder = new List<int>();
             for (int i = 0; i < n; i++)
@@ -1182,6 +1224,7 @@ namespace Peak.Cadder.Core
                 mech.Id = "mech" + number.ToString("000", System.Globalization.CultureInfo.InvariantCulture);
                 number++;
                 foreach (var lp in loops) mech.LoopIds.Add(lp.Id);
+                if (loops.Count == 1 && bridges.Contains(loops[0])) { mechanisms.Add(mech); continue; }
 
                 var inputs = new List<string>();
                 foreach (var lp in loops)
@@ -1253,6 +1296,9 @@ namespace Peak.Cadder.Core
                     var altLoops = new List<RigLoop>();
                     foreach (var lp in altResult.Loops)
                     {
+                        // A ring that holds nothing and links two mechanisms
+                        // is a mechanism of its own (above), not this one's.
+                        if (lp.HoldsNothing && Bridges(lp, bridges)) continue;
                         bool shares = false;
                         foreach (var jid in lp.MemberJoints) if (memberSet.Contains(jid)) { shares = true; break; }
                         if (shares) altLoops.Add(lp);
@@ -1458,18 +1504,65 @@ namespace Peak.Cadder.Core
             int groupCount, List<RigJoint> usable, List<RigJoint>[] adjacency,
             Dictionary<string, int> groupIndex, List<int> roots, HashSet<string> tree)
         {
+            var rings = CycleRings(groupCount, usable, adjacency, groupIndex, roots, tree);
+
+            // A member that holds nothing (Redundant) ties no two bodies
+            // together that the rest of the ring does not tie already, so it
+            // joins no two mechanisms either. A face of one gripper finger
+            // flat on a face of the other is such a member: both fingers
+            // turn in that plane anyway. Read as a joint of both, it made
+            // the two fingers one mechanism, the mirror of one finger's
+            // input then came from inside that mechanism, and the second
+            // finger took an input of its own (an ROV gripper, 2026-11-29).
+            // So the cycles are read again without those members.
+            var holdNothing = new HashSet<string>();
+            foreach (var ring in rings)
+            {
+                var r = Redundant(ring.Edges, ring.Closing);
+                if (r != null) holdNothing.Add(r.Id);
+            }
+            if (holdNothing.Count > 0)
+            {
+                var kept = usable.FindAll(j => !holdNothing.Contains(j.Id));
+                var keptAdjacency = new List<RigJoint>[adjacency.Length];
+                for (int i = 0; i < adjacency.Length; i++)
+                    keptAdjacency[i] = adjacency[i].FindAll(j => !holdNothing.Contains(j.Id));
+                var keptTree = new HashSet<string>();
+                Bfs(groupCount, keptAdjacency, groupIndex, roots, null, keptTree);
+                rings = CycleRings(groupCount, kept, keptAdjacency, groupIndex, roots, keptTree);
+            }
+
+            var sets = new List<List<string>>();
+            foreach (var ring in rings)
+            {
+                var ids = new List<string>();
+                foreach (var e in ring.Edges) ids.Add(e.Id);
+                sets.Add(ids);
+            }
+            return MechanismOf(sets);
+        }
+
+        private sealed class ClosedRing
+        {
+            public List<RigJoint> Edges;
+            public RigJoint Closing;
+        }
+
+        /// <summary>The ring of each non-tree edge of <paramref name="tree"/>.</summary>
+        private static List<ClosedRing> CycleRings(
+            int groupCount, List<RigJoint> usable, List<RigJoint>[] adjacency,
+            Dictionary<string, int> groupIndex, List<int> roots, HashSet<string> tree)
+        {
             var walk = Bfs(groupCount, adjacency, groupIndex, roots, tree, null);
-            var rings = new List<List<string>>();
+            var rings = new List<ClosedRing>();
             foreach (var j in usable)
             {
                 if (tree.Contains(j.Id)) continue;
                 var ring = CycleRing(j, walk, groupIndex);
                 if (ring == null) continue;
-                var ids = new List<string>();
-                foreach (var e in ring.Edges) ids.Add(e.Id);
-                rings.Add(ids);
+                rings.Add(new ClosedRing { Edges = ring.Edges, Closing = j });
             }
-            return MechanismOf(rings);
+            return rings;
         }
 
         /// <summary>For every id in the sets, one id that stands for all the

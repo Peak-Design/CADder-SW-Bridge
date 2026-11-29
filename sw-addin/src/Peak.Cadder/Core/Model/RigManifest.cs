@@ -246,6 +246,11 @@ namespace Peak.Cadder.Core.Model
         public List<string> RingGroups;
         public string AnchorGroup;
         public string DriverChildGroup;
+
+        /// <summary>Analysis-only, never serialised: the cut holds nothing
+        /// the rest of the ring does not hold already, so the tree carries
+        /// every motion of the ring (LoopAnalyzer.Redundant).</summary>
+        public bool HoldsNothing;
     }
 
     public sealed class RigLoopCandidate
